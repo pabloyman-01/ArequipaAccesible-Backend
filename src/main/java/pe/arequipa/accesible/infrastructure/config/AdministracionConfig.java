@@ -1,5 +1,7 @@
 package pe.arequipa.accesible.infrastructure.config;
 
+import java.time.Clock;
+import pe.arequipa.accesible.application.usecase.PrioridadUseCase;
 import org.springframework.context.annotation.*;
 import pe.arequipa.accesible.application.usecase.AdministracionUseCase;
 import pe.arequipa.accesible.application.usecase.DashboardUseCase;
@@ -12,5 +14,9 @@ public class AdministracionConfig {
     }
     @Bean AdministracionUseCase administracionUseCase(UsuarioRepositoryPort usuarios, ReporteRepositoryPort reportes, AdministracionRepositoryPort admin) {
         return new AdministracionUseCase(usuarios,reportes,admin);
+    }
+    @Bean
+    PrioridadUseCase prioridadUseCase(UsuarioRepositoryPort usuarios, PrioridadRepositoryPort prioridades) {
+        return new PrioridadUseCase(usuarios, prioridades, Clock.systemUTC());
     }
 }

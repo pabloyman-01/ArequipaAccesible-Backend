@@ -29,8 +29,8 @@ public class ReportesController {
     public record Datos(@NotNull @Positive Long tipoBarreraId, @NotNull Severidad severidadDeclarada,
             @NotNull String descripcion, @NotNull @Positive Long distritoId, @NotNull String direccionReferencia,
             @NotNull @Digits(integer=3,fraction=7) BigDecimal latitud,
-            @NotNull @Digits(integer=3,fraction=7) BigDecimal longitud) {
-        CrearReporte command() { return new CrearReporte(tipoBarreraId,severidadDeclarada,descripcion,distritoId,direccionReferencia,latitud,longitud); }
+            @NotNull @Digits(integer=3,fraction=7) BigDecimal longitud, boolean publicarEnMapa, UUID codigoAutorizacion) {
+        CrearReporte command() { return new CrearReporte(tipoBarreraId,severidadDeclarada,descripcion,distritoId,direccionReferencia,latitud,longitud,publicarEnMapa); }
     }
     public record Creado(long id, String codigo, String estado, Instant fechaCreacion) {}
     public record Pagina(List<ResumenReporte> elementos, int limite, boolean hayMas, String siguienteCursor) {}
@@ -70,10 +70,10 @@ public class ReportesController {
     public record FotoRespuesta(long id, String mimeType, long tamanoBytes, String enlace) {}
     public record Detalle(long id, String codigo, long tipoBarreraId, long distritoId, Severidad severidadDeclarada,
             String descripcion, String direccionReferencia, BigDecimal latitud, BigDecimal longitud,
-            String estado, Instant fechaCreacion, List<FotoRespuesta> fotos) {
-        static Detalle from(Reporte r) {
+            String estado, Instant fechaCreacion, boolean publicadoEnMapa, boolean puedeCambiarPublicacion, List<FotoRespuesta> fotos) {
+        static Detalle from(Reporte r, UUID actor) {
             return new Detalle(r.id(),r.codigo(),r.tipoBarreraId(),r.distritoId(),r.severidadDeclarada(),r.descripcion(),
-                    r.direccionReferencia(),r.latitud(),r.longitud(),r.estado(),r.fechaCreacion(),
+                    r.direccionReferencia(),r.latitud(),r.longitud(),r.estado(),r.fechaCreacion(),r.publicadoEnMapa(),r.ciudadanoId().equals(actor),
                     r.fotos().stream().map(f -> new FotoRespuesta(f.id(),f.mimeType(),f.tamanoBytes(),
                             "/api/reportes/"+r.id()+"/fotos/"+f.id())).toList());
         }
@@ -89,12 +89,40 @@ public class ReportesController {
         if (foto.getSize()>ImagenValidada.MAX_BYTES) throw new ReporteException(FOTO_GRANDE);
         byte[] bytes;
         try (var stream=foto.getInputStream()) { bytes=stream.readNBytes(ImagenValidada.MAX_BYTES+1); }
-        var r=reportes.crear(datos.command(),bytes,foto.getContentType(),UUID.fromString(jwt.getSubject()));
+        var r=reportes.crear(datos.command(),bytes,foto.getContentType(),UUID.fromString(jwt.getSubject()),datos.codigoAutorizacion());
         return ResponseEntity.created(URI.create("/api/reportes/"+r.id())).body(new Creado(r.id(),r.codigo(),r.estado(),r.fechaCreacion()));
     }
+    @PostMapping("/autorizaciones")
+    public ResponseEntity<ReportesUseCase.AutorizacionEmitida> emitirAutorizacion(@AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(reportes.emitirAutorizacion(UUID.fromString(jwt.getSubject())));
+    }
+
+    @DeleteMapping("/autorizaciones/activa")
+    public ResponseEntity<Void> revocarAutorizacion(@AuthenticationPrincipal Jwt jwt) {
+        reportes.revocarAutorizacion(UUID.fromString(jwt.getSubject()));
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/avisos")
+    public ResponseEntity<List<AvisoReporte>> avisos(@AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(reportes.avisos(UUID.fromString(jwt.getSubject())));
+    }
+
+    public record Publicacion(@NotNull Boolean publicada) {}
+
+    @PatchMapping("/{id}/publicacion")
+    public ResponseEntity<Void> cambiarPublicacion(@PathVariable long id, @Valid @RequestBody Publicacion datos,
+            @AuthenticationPrincipal Jwt jwt) {
+        reportes.cambiarPublicacion(id, UUID.fromString(jwt.getSubject()), datos.publicada());
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/{id}")
     public Detalle detalle(@PathVariable long id, @AuthenticationPrincipal Jwt jwt) {
-        return Detalle.from(reportes.consultar(id,UUID.fromString(jwt.getSubject())));
+        var actor = UUID.fromString(jwt.getSubject());
+        return Detalle.from(reportes.consultar(id, actor), actor);
     }
     @GetMapping("/{id}/fotos/{fotoId}")
     public ResponseEntity<byte[]> foto(@PathVariable long id, @PathVariable long fotoId, @AuthenticationPrincipal Jwt jwt) {

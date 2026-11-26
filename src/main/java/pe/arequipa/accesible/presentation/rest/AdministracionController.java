@@ -2,6 +2,7 @@ package pe.arequipa.accesible.presentation.rest;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import java.time.LocalDate;
 import java.util.*;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -47,6 +48,29 @@ public class AdministracionController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(admin.cambiarReporte(id,
                 new TransicionReporte(cambio.estadoEsperado(),cambio.nuevoEstado(),cambio.motivo()),UUID.fromString(jwt.getSubject())));
     }
+    public record SolicitudAsignacion(@NotNull @Positive Long areaId) {}
+
+    @GetMapping("/areas")
+    public ResponseEntity<List<AdministracionRepositoryPort.AreaMunicipal>> areas(@AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(admin.areas(UUID.fromString(jwt.getSubject())));
+    }
+
+    @GetMapping("/reportes/{id}/asignacion")
+    public ResponseEntity<AdministracionRepositoryPort.Asignacion> asignacion(@PathVariable long id,
+            @AuthenticationPrincipal Jwt jwt) {
+        var asignacion = admin.asignacion(id, UUID.fromString(jwt.getSubject()));
+        if (asignacion.isEmpty()) return ResponseEntity.noContent().build();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(asignacion.get());
+    }
+
+    @PostMapping("/reportes/{id}/asignacion")
+    public ResponseEntity<AdministracionRepositoryPort.Asignacion> asignar(@PathVariable long id,
+            @Valid @RequestBody SolicitudAsignacion datos, @AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(admin.asignar(id, datos.areaId(), UUID.fromString(jwt.getSubject())));
+    }
+
     @GetMapping("/usuarios")
     public ResponseEntity<AdministracionUseCase.PaginaUsuarios> usuarios(@AuthenticationPrincipal Jwt jwt,
             @RequestParam(defaultValue="20") int limite,@RequestParam(required=false) UUID cursor,

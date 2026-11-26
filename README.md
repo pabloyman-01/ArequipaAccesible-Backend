@@ -16,6 +16,23 @@ HU-01 añade registro y detalle de reportes, fotos privadas, historial inicial, 
 
 Proyecto Supabase creado por autorización del usuario: [ArequipaAccesible-Backend](https://supabase.com/dashboard/project/kjqzklzswocxbtbqohsc), São Paulo. Se provisionaron 12 tablas privadas, FK de identidad, bucket privado y rol `arequipa_backend` con RLS. Sus credenciales no están en el repositorio. Ver la adopción de Flyway y configuración de HU-01 al final.
 
+## Funciones del informe en la rama `codex/funciones-pendientes`
+
+Esta rama requiere las migraciones **V5 a V8**. En desarrollo usa una base desechable. Para una instalación existente, el responsable del esquema aplica Flyway y después ejecuta `ops/configure-runtime-role.sql` con el nombre del rol de ejecución. El frontend usa la rama del mismo nombre.
+
+| Función | Contrato |
+| --- | --- |
+| Clasificación por foto | `GET /api/reportes/ia` indica si está configurada. `POST /api/reportes/ia/sugerencia` acepta multipart `foto` del ciudadano autenticado. Devuelve una categoría activa o 204 cuando el modelo se abstiene. |
+| Mapa público | `GET /api/publico/mapa` filtra por `estado` y `tipoBarreraId`. Solo devuelve tipo, estado, conteo y coordenadas redondeadas a tres decimales. El titular concede o retira consentimiento por `PATCH /api/reportes/{id}/publicacion`. |
+| Avisos | `GET /api/reportes/avisos` devuelve los cambios recientes de los reportes propios. El cliente los consulta mientras la página está visible. |
+| Reporte asistido | `POST /api/reportes/autorizaciones` emite un código de un uso válido por 24 horas. `DELETE /api/reportes/autorizaciones/activa` lo revoca. El asistente envía `codigoAutorizacion` en la parte `datos` del registro. Se guarda el hash del código, y el consumo y el reporte se confirman juntos. |
+| Prioridad | `GET/PUT /api/admin/reportes/{id}/prioridad` y `GET /api/admin/prioridades`. Regresión logística reproducida con los datos simulados de la PoC. Usa reportes abiertos a 100 m y antigüedad. El administrador confirma el tipo, zona sensible y flujo peatonal, y puede corregir el nivel. |
+| Asignación municipal | `GET /api/admin/areas` devuelve las áreas activas. `POST /api/admin/reportes/{id}/asignacion` recibe `areaId` y mueve un reporte en evaluación a `ASIGNADO` con historial y auditoría. El catálogo queda vacío hasta que el responsable cargue áreas autorizadas. |
+
+Para activar la sugerencia por foto, carga un modelo de visión local compatible con salidas estructuradas en Ollama, en `127.0.0.1:11434`, y establece `REPORTES_MODELO_VISION` con su nombre. Ejecuta Ollama con `OLLAMA_NO_CLOUD=1` para procesamiento local. Sin modelo configurado permanece disponible la selección manual. [Configuración local de Ollama](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
+
+La prioridad es experimental y requiere validación con reportes municipales antes de usarla para decidir atenciones. El bot, el chat libre y los avisos por WhatsApp quedan pendientes de la integración con una cuenta de WhatsApp Business. Los detalles de las secciones siguientes documentan el alcance original hasta V4.
+
 ## Conectarse a la base compartida
 
 Para ejecutar el backend desde otro equipo con el Supabase existente, seguir [BASE_COMPARTIDA.md](BASE_COMPARTIDA.md). Incluye requisitos, variables, certificado TLS, arranque y comprobaciones. No requiere invitación al panel; el responsable entrega las credenciales por un canal seguro. Usar `SPRING_FLYWAY_ENABLED=false`, porque la base ya está migrada.

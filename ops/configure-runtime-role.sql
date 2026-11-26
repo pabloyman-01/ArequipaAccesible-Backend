@@ -89,6 +89,7 @@ BEGIN
     %s AND actor_id=NULLIF(current_setting('app.actor_id',true),'')::uuid
     AND (estado_anterior,estado_nuevo) IN (
       ('RECIBIDO','EN_EVALUACION'),('EN_EVALUACION','EN_PROCESO'),('EN_EVALUACION','RECHAZADO'),
+      ('EN_EVALUACION','ASIGNADO'),
       ('ASIGNADO','EN_PROCESO'),('EN_PROCESO','ATENDIDO'))
     AND (estado_nuevo<>'RECHAZADO' OR NULLIF(btrim(motivo),'') IS NOT NULL))$policy$,runtime_name,admin_check);
   EXECUTE format('DROP POLICY IF EXISTS backend_admin_audit ON accesible.auditoria');
@@ -97,4 +98,55 @@ BEGIN
       (accion='CAMBIAR_ESTADO_REPORTE' AND entidad='reportes') OR
       (accion='CAMBIAR_ESTADO_USUARIO' AND entidad='usuarios')))$policy$,runtime_name,admin_check);
 END $admin$;
+GRANT SELECT, INSERT, UPDATE(publicada) ON accesible.reporte_publicacion TO :"runtime_role";
+DROP POLICY IF EXISTS backend_read ON accesible.reporte_publicacion;
+CREATE POLICY backend_read ON accesible.reporte_publicacion FOR SELECT TO :"runtime_role" USING (true);
+DROP POLICY IF EXISTS backend_consent ON accesible.reporte_publicacion;
+CREATE POLICY backend_consent ON accesible.reporte_publicacion FOR ALL TO :"runtime_role"
+    USING (EXISTS (
+        SELECT 1 FROM accesible.reportes r WHERE r.id=reporte_id
+            AND r.ciudadano_id=NULLIF(current_setting('app.actor_id',true),'')::uuid
+    ))
+    WITH CHECK (EXISTS (
+        SELECT 1 FROM accesible.reportes r WHERE r.id=reporte_id
+            AND r.ciudadano_id=NULLIF(current_setting('app.actor_id',true),'')::uuid
+    ));
+GRANT SELECT, INSERT, UPDATE(tipo,zona_sensible,flujo_peatonal,correccion,actor_id,actualizado_en)
+    ON accesible.reporte_prioridad TO :"runtime_role";
+DROP POLICY IF EXISTS backend_read ON accesible.reporte_prioridad;
+CREATE POLICY backend_read ON accesible.reporte_prioridad FOR SELECT TO :"runtime_role" USING (true);
+DROP POLICY IF EXISTS backend_priority ON accesible.reporte_prioridad;
+CREATE POLICY backend_priority ON accesible.reporte_prioridad TO :"runtime_role" USING (true)
+WITH CHECK (
+    actor_id=NULLIF(current_setting('app.actor_id',true),'')::uuid AND EXISTS (
+        SELECT 1 FROM accesible.usuarios u JOIN accesible.usuario_roles ur ON u.id=ur.usuario_id
+        JOIN accesible.roles r ON r.id=ur.rol_id
+        WHERE u.id=reporte_prioridad.actor_id AND u.estado_cuenta='ACTIVA' AND r.codigo='ADMINISTRADOR'
+    )
+);
+GRANT SELECT, INSERT, UPDATE(codigo_hash,vence_en,consumido_por,consumido_en)
+    ON accesible.autorizacion_reporte TO :"runtime_role";
+DROP POLICY IF EXISTS backend_read ON accesible.autorizacion_reporte;
+CREATE POLICY backend_read ON accesible.autorizacion_reporte FOR SELECT TO :"runtime_role" USING (true);
+DROP POLICY IF EXISTS backend_authorization_owner ON accesible.autorizacion_reporte;
+CREATE POLICY backend_authorization_owner ON accesible.autorizacion_reporte TO :"runtime_role"
+    USING (titular_id=NULLIF(current_setting('app.actor_id',true),'')::uuid)
+    WITH CHECK (titular_id=NULLIF(current_setting('app.actor_id',true),'')::uuid);
+DROP POLICY IF EXISTS backend_authorization_consume ON accesible.autorizacion_reporte;
+CREATE POLICY backend_authorization_consume ON accesible.autorizacion_reporte FOR UPDATE TO :"runtime_role"
+    USING (consumido_en IS NULL AND vence_en>clock_timestamp())
+    WITH CHECK (consumido_por=NULLIF(current_setting('app.actor_id',true),'')::uuid AND consumido_en IS NOT NULL);
+GRANT SELECT ON accesible.areas_municipales, accesible.reporte_asignacion TO :"runtime_role";
+GRANT INSERT ON accesible.reporte_asignacion TO :"runtime_role";
+DROP POLICY IF EXISTS backend_read ON accesible.areas_municipales;
+CREATE POLICY backend_read ON accesible.areas_municipales FOR SELECT TO :"runtime_role" USING (true);
+DROP POLICY IF EXISTS backend_read ON accesible.reporte_asignacion;
+CREATE POLICY backend_read ON accesible.reporte_asignacion FOR SELECT TO :"runtime_role" USING (true);
+DROP POLICY IF EXISTS backend_assignment ON accesible.reporte_asignacion;
+CREATE POLICY backend_assignment ON accesible.reporte_asignacion FOR INSERT TO :"runtime_role"
+    WITH CHECK (actor_id=NULLIF(current_setting('app.actor_id',true),'')::uuid AND EXISTS (
+        SELECT 1 FROM accesible.usuarios u JOIN accesible.usuario_roles ur ON u.id=ur.usuario_id
+        JOIN accesible.roles r ON r.id=ur.rol_id
+        WHERE u.id=reporte_asignacion.actor_id AND u.estado_cuenta='ACTIVA' AND r.codigo='ADMINISTRADOR'
+    ) AND EXISTS (SELECT 1 FROM accesible.areas_municipales a WHERE a.id=area_id AND a.activa));
 COMMIT;

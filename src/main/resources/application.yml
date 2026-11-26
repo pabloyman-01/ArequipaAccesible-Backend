@@ -48,6 +48,7 @@ app:
   cors-origins: ${CORS_ALLOWED_ORIGINS:}
   require-https: ${REQUIRE_HTTPS:true}
   reportes:
+    modelo-vision: ${REPORTES_MODELO_VISION:}
     habilitado: ${REPORTES_HABILITADO:false}
     limite-por-minuto: ${REPORTES_LIMITE_POR_MINUTO:5}
     lat-min: ${REPORTES_LAT_MIN:}

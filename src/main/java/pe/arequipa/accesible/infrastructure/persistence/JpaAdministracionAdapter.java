@@ -29,25 +29,80 @@ public class JpaAdministracionAdapter implements AdministracionRepositoryPort {
         var reporte=em.find(ReporteEntity.class,id,LockModeType.PESSIMISTIC_WRITE);
         if (reporte==null) throw new AdministracionException(NO_ENCONTRADO);
         EstadoReporte anterior=EstadoReporte.valueOf(reporte.estado);cambio.validar(anterior);
+        return registrarTransicion(reporte, anterior, cambio.nuevoEstado(), cambio.motivo(), actor);
+    }
+
+    private ReporteActualizado registrarTransicion(ReporteEntity reporte, EstadoReporte anterior,
+            EstadoReporte nuevo, String motivo, UUID actor) {
+        long id = reporte.id;
         // Timestamp is taken after locking; preserve chronological order if the clock moves back.
         Instant fecha=Instant.now();if(fecha.isBefore(reporte.actualizado))fecha=reporte.actualizado;
         int changed=em.createNativeQuery("UPDATE accesible.reportes SET estado=:nuevo,fecha_actualizacion=:fecha WHERE id=:id AND estado=:anterior")
-                .setParameter("nuevo",cambio.nuevoEstado().name()).setParameter("fecha",fecha)
+                .setParameter("nuevo",nuevo.name()).setParameter("fecha",fecha)
                 .setParameter("id",id).setParameter("anterior",anterior.name()).executeUpdate();
         if(changed!=1)throw new AdministracionException(ESTADO_CONFLICTO);
         em.createNativeQuery("""
             INSERT INTO accesible.historial_estados(reporte_id,estado_anterior,estado_nuevo,motivo,actor_id,fecha_cambio)
             VALUES (:id,:anterior,:nuevo,:motivo,:actor,:fecha)
-            """).setParameter("id",id).setParameter("anterior",anterior.name()).setParameter("nuevo",cambio.nuevoEstado().name())
-                .setParameter("motivo",cambio.motivo()).setParameter("actor",actor).setParameter("fecha",fecha).executeUpdate();
+            """).setParameter("id",id).setParameter("anterior",anterior.name()).setParameter("nuevo",nuevo.name())
+                .setParameter("motivo",motivo).setParameter("actor",actor).setParameter("fecha",fecha).executeUpdate();
         em.createNativeQuery("""
             INSERT INTO accesible.auditoria(actor_id,accion,entidad,entidad_id,metadatos,fecha)
             VALUES (:actor,'CAMBIAR_ESTADO_REPORTE','reportes',:id,
               jsonb_build_object('anterior',cast(:anterior as text),'nuevo',cast(:nuevo as text)),:fecha)
             """).setParameter("actor",actor).setParameter("id",Long.toString(id)).setParameter("anterior",anterior.name())
-                .setParameter("nuevo",cambio.nuevoEstado().name()).setParameter("fecha",fecha).executeUpdate();
-        return new ReporteActualizado(id,reporte.codigo,cambio.nuevoEstado(),fecha);
+                .setParameter("nuevo",nuevo.name()).setParameter("fecha",fecha).executeUpdate();
+        return new ReporteActualizado(id,reporte.codigo,nuevo,fecha);
     }
+    @Override @Transactional(readOnly=true)
+    public List<AreaMunicipal> areas() {
+        List<?> filas = em.createNativeQuery("""
+                SELECT id, codigo, nombre FROM accesible.areas_municipales WHERE activa ORDER BY nombre, id
+                """).getResultList();
+        return filas.stream().map(fila -> area((Object[]) fila)).toList();
+    }
+
+    @Override @Transactional(readOnly=true)
+    public Optional<Asignacion> asignacion(long id) {
+        List<?> filas = em.createNativeQuery("""
+                SELECT a.id,a.codigo,a.nombre,extract(epoch from s.asignado_en)
+                FROM accesible.reporte_asignacion s JOIN accesible.areas_municipales a ON a.id=s.area_id
+                WHERE s.reporte_id=:id
+                """).setParameter("id", id).getResultList();
+        return filas.stream().map(fila -> {
+            var r = (Object[]) fila;
+            var segundos = (java.math.BigDecimal) r[3];
+            return new Asignacion(id, area(r), Instant.ofEpochSecond(segundos.longValue(),
+                    segundos.remainder(java.math.BigDecimal.ONE).movePointRight(9).longValue()));
+        }).findFirst();
+    }
+
+    @Override
+    public Asignacion asignar(long id, long areaId, UUID actor) {
+        contexto(actor);
+        administrador(actor);
+        var reporte = em.find(ReporteEntity.class, id, LockModeType.PESSIMISTIC_WRITE);
+        if (reporte == null) throw new AdministracionException(NO_ENCONTRADO);
+        if (!EstadoReporte.EN_EVALUACION.name().equals(reporte.estado)) throw new AdministracionException(ESTADO_CONFLICTO);
+        List<?> filas = em.createNativeQuery("""
+                SELECT id,codigo,nombre FROM accesible.areas_municipales WHERE id=:id AND activa
+                """).setParameter("id", areaId).getResultList();
+        if (filas.isEmpty()) throw new AdministracionException(AREA_INVALIDA);
+        var area = area((Object[]) filas.getFirst());
+        var actualizacion = registrarTransicion(reporte, EstadoReporte.EN_EVALUACION, EstadoReporte.ASIGNADO,
+                "Asignación municipal", actor);
+        em.createNativeQuery("""
+                INSERT INTO accesible.reporte_asignacion(reporte_id,area_id,actor_id,asignado_en)
+                VALUES(:id,:area,:actor,:fecha)
+                """).setParameter("id", id).setParameter("area", areaId).setParameter("actor", actor)
+                .setParameter("fecha", actualizacion.fechaActualizacion()).executeUpdate();
+        return new Asignacion(id, area, actualizacion.fechaActualizacion());
+    }
+
+    private AreaMunicipal area(Object[] fila) {
+        return new AreaMunicipal(((Number) fila[0]).longValue(), (String) fila[1], (String) fila[2]);
+    }
+
     @Override @Transactional(readOnly=true)
     public List<ResumenUsuario> listarUsuarios(int limite, UUID cursor, EstadoCuenta estado, Rol rol, Long distrito) {
         StringBuilder sql=new StringBuilder("SELECT u.* FROM accesible.usuarios u WHERE 1=1");

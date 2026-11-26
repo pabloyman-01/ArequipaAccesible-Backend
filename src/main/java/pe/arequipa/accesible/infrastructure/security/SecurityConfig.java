@@ -23,8 +23,11 @@ public class SecurityConfig {
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a -> a
                 .requestMatchers(HttpMethod.GET,"/actuator/health","/actuator/health/**").permitAll()
-                .requestMatchers(HttpMethod.GET,"/api/catalogos/distritos","/api/catalogos/tipos-barrera").permitAll()
-                .requestMatchers(HttpMethod.POST,"/api/reportes").hasRole("CIUDADANO")
+                .requestMatchers(HttpMethod.GET,"/api/catalogos/distritos","/api/catalogos/tipos-barrera","/api/publico/mapa").permitAll()
+                .requestMatchers(HttpMethod.POST,"/api/reportes","/api/reportes/ia/sugerencia","/api/reportes/autorizaciones").hasRole("CIUDADANO")
+                .requestMatchers(HttpMethod.GET,"/api/reportes/ia","/api/reportes/avisos").hasRole("CIUDADANO")
+                .requestMatchers(HttpMethod.PATCH,"/api/reportes/*/publicacion").hasRole("CIUDADANO")
+                .requestMatchers(HttpMethod.DELETE,"/api/reportes/autorizaciones/activa").hasRole("CIUDADANO")
                 .requestMatchers(HttpMethod.GET,"/api/reportes").hasRole("CIUDADANO")
                 .requestMatchers("/v3/api-docs/**","/swagger-ui/**","/swagger-ui.html").hasRole("ADMINISTRADOR")
                 .requestMatchers("/api/admin/**").hasRole("ADMINISTRADOR")
@@ -50,7 +53,7 @@ public class SecurityConfig {
         var config = new CorsConfiguration();
         config.setAllowedOrigins(Arrays.stream(origins.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList());
         if (config.getAllowedOrigins().contains("*")) throw new IllegalArgumentException("Explicit CORS origins required");
-        config.setAllowedMethods(List.of("GET","PUT","PATCH","POST","OPTIONS"));
+        config.setAllowedMethods(List.of("GET","PUT","PATCH","POST","DELETE","OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization","Content-Type"));
         config.setAllowCredentials(false);
         var source = new UrlBasedCorsConfigurationSource();

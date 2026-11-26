@@ -48,10 +48,20 @@ public class JpaReporteAdapter implements ReporteRepositoryPort {
         return id;
     }
     @Override public Reporte crear(CrearReporte d, UUID actor, UUID carga, ImagenValidada imagen, Instant fecha) {
+        return crear(d, actor, null, carga, imagen, fecha);
+    }
+
+    @Override
+    public Reporte crearAsistido(CrearReporte d, UUID actor, String codigoHash, UUID carga, ImagenValidada imagen, Instant fecha) {
+        return crear(d, actor, codigoHash, carga, imagen, fecha);
+    }
+
+    private Reporte crear(CrearReporte d, UUID actor, String codigoHash, UUID carga, ImagenValidada imagen, Instant fecha) {
         var keys = em.createNativeQuery("SELECT object_key FROM accesible.archivo_cargas WHERE id=:id FOR UPDATE")
                 .setParameter("id",carga).getResultList();
         if (keys.isEmpty()) throw new ReporteException(CONFLICTO);
         ciudadanoActivo(actor);
+        UUID titular = codigoHash == null ? actor : consumirAutorizacion(codigoHash, actor);
         catalogos(d,true);
         int anio = fecha.atZone(ZoneId.of("America/Lima")).getYear();
         var secuencia = em.createNativeQuery("""
@@ -62,10 +72,11 @@ public class JpaReporteAdapter implements ReporteRepositoryPort {
         if (secuencia.isEmpty()) throw new ReporteException(CONFLICTO);
         var r = new ReporteEntity();
         r.codigo = "ARQ-%04d-%06d".formatted(anio,((Number)secuencia.getFirst()).longValue());
-        r.ciudadanoId=actor; r.tipoBarreraId=d.tipoBarreraId(); r.distritoId=d.distritoId();
+        r.ciudadanoId=titular; r.tipoBarreraId=d.tipoBarreraId(); r.distritoId=d.distritoId();
         r.severidad=d.severidadDeclarada().name(); r.descripcion=d.descripcion().strip(); r.direccion=d.direccionReferencia().strip();
         r.latitud=d.latitud(); r.longitud=d.longitud(); r.estado="RECIBIDO"; r.canal="WEB"; r.creado=fecha; r.actualizado=fecha;
         em.persist(r);
+        if (d.publicarEnMapa()) guardarPublicacion(r.id, actor, true);
         var f = new FotoEntity();
         f.reporteId=r.id; f.objectKey=keys.getFirst().toString(); f.mime=imagen.mimeType();
         f.tamano=imagen.contenido().length; f.clase="EVIDENCIA"; f.creado=fecha;
@@ -82,6 +93,57 @@ public class JpaReporteAdapter implements ReporteRepositoryPort {
         em.flush();
         return map(r);
     }
+    @Override
+    public void emitirAutorizacion(UUID titular, String codigoHash, Instant vence) {
+        ciudadanoActivo(titular);
+        contexto(titular);
+        em.createNativeQuery("""
+                INSERT INTO accesible.autorizacion_reporte(titular_id,codigo_hash,vence_en)
+                VALUES (:titular,:hash,:vence)
+                ON CONFLICT (titular_id) DO UPDATE SET codigo_hash=excluded.codigo_hash, vence_en=excluded.vence_en,
+                    consumido_por=NULL, consumido_en=NULL
+                """).setParameter("titular", titular).setParameter("hash", codigoHash)
+                .setParameter("vence", vence).executeUpdate();
+    }
+
+    @Override
+    public void revocarAutorizacion(UUID titular, Instant ahora) {
+        ciudadanoActivo(titular);
+        contexto(titular);
+        em.createNativeQuery("""
+                UPDATE accesible.autorizacion_reporte SET vence_en=:ahora
+                WHERE titular_id=:titular AND consumido_en IS NULL AND vence_en>:ahora
+                """).setParameter("titular", titular).setParameter("ahora", ahora).executeUpdate();
+    }
+
+    @Override @Transactional(readOnly=true)
+    public boolean tieneAutorizacion(String codigoHash, UUID asistente) {
+        return (boolean) em.createNativeQuery("""
+                SELECT EXISTS (SELECT 1 FROM accesible.autorizacion_reporte
+                    WHERE codigo_hash=:hash AND titular_id<>:asistente AND consumido_en IS NULL
+                        AND vence_en>clock_timestamp())
+                """).setParameter("hash", codigoHash).setParameter("asistente", asistente).getSingleResult();
+    }
+
+    private UUID consumirAutorizacion(String codigoHash, UUID asistente) {
+        contexto(asistente);
+        var filas = em.createNativeQuery("""
+                UPDATE accesible.autorizacion_reporte SET consumido_por=:asistente,consumido_en=clock_timestamp()
+                WHERE codigo_hash=:hash AND titular_id<>:asistente AND consumido_en IS NULL
+                    AND vence_en>clock_timestamp()
+                RETURNING titular_id
+                """).setParameter("hash", codigoHash).setParameter("asistente", asistente).getResultList();
+        if (filas.isEmpty()) throw new ReporteException(AUTORIZACION_INVALIDA);
+        UUID titular = (UUID) filas.getFirst();
+        ciudadanoActivo(titular);
+        return titular;
+    }
+
+    private void contexto(UUID actor) {
+        em.createNativeQuery("SELECT set_config('app.actor_id', :actor, true)")
+                .setParameter("actor", actor.toString()).getSingleResult();
+    }
+
     @Override @Transactional(readOnly=true)
     public Optional<Reporte> buscar(long id, UUID actor, boolean admin) {
         return em.createQuery("SELECT r FROM ReporteEntity r WHERE r.id=:id AND (r.ciudadanoId=:actor OR :admin=true)",ReporteEntity.class)
@@ -92,7 +154,7 @@ public class JpaReporteAdapter implements ReporteRepositoryPort {
                 .setParameter("id",r.id).getResultList().stream()
                 .map(f -> new Reporte.Foto(f.id,f.objectKey,f.mime,f.tamano)).toList();
         return new Reporte(r.id,r.codigo,r.ciudadanoId,r.tipoBarreraId,r.distritoId,Severidad.valueOf(r.severidad),
-                r.descripcion,r.direccion,r.latitud,r.longitud,r.estado,r.creado,fotos);
+                r.descripcion,r.direccion,r.latitud,r.longitud,r.estado,r.creado,publicado(r.id),fotos);
     }
     @Override @Transactional(readOnly=true)
     public Optional<List<CambioEstadoReporte>> historial(long id, UUID actor, boolean admin) {
@@ -145,6 +207,61 @@ public class JpaReporteAdapter implements ReporteRepositoryPort {
         // One extra row establishes hayMas; no count query or per-report photo fetch.
         return query.setMaxResults(filtro.limite()+1).getResultList();
     }
+    @Override @Transactional(readOnly=true)
+    public List<PuntoMapa> mapa(EstadoReporte estado, Long tipoBarreraId) {
+        var query = em.createNativeQuery("""
+                SELECT t.id, t.nombre, r.estado, round(r.latitud, 3), round(r.longitud, 3), count(*)
+                FROM accesible.reporte_publicacion p
+                JOIN accesible.reportes r ON r.id=p.reporte_id
+                JOIN accesible.tipos_barrera t ON t.id=r.tipo_barrera_id
+                WHERE p.publicada
+                  AND (CAST(:estado AS text) IS NULL OR r.estado=:estado)
+                  AND (CAST(:tipo AS bigint) IS NULL OR t.id=:tipo)
+                GROUP BY t.id, t.nombre, r.estado, round(r.latitud, 3), round(r.longitud, 3)
+                ORDER BY max(r.id) DESC
+                LIMIT 501
+                """).setParameter("estado", estado == null ? null : estado.name()).setParameter("tipo", tipoBarreraId);
+        List<?> filas = query.getResultList();
+        return filas.stream().map(fila -> {
+            var r = (Object[]) fila;
+            return new PuntoMapa(((Number) r[0]).longValue(), (String) r[1], (String) r[2],
+                    (java.math.BigDecimal) r[3], (java.math.BigDecimal) r[4], ((Number) r[5]).longValue());
+        }).toList();
+    }
+
+    @Override @Transactional(readOnly=true)
+    public List<AvisoReporte> avisos(UUID ciudadano) {
+        return em.createQuery("""
+                SELECT new pe.arequipa.accesible.domain.model.AvisoReporte(h.id, r.id, r.codigo,
+                       h.estadoNuevo, h.fechaCambio)
+                FROM HistorialEstadoEntity h JOIN ReporteEntity r ON r.id=h.reporteId
+                WHERE r.ciudadanoId=:ciudadano AND h.estadoAnterior IS NOT NULL
+                ORDER BY h.fechaCambio DESC, h.id DESC
+                """, AvisoReporte.class).setParameter("ciudadano", ciudadano).setMaxResults(50).getResultList();
+    }
+
+    @Override
+    public boolean cambiarPublicacion(long reporteId, UUID actor, boolean publicada) {
+        ciudadanoActivo(actor);
+        return guardarPublicacion(reporteId, actor, publicada);
+    }
+
+    private boolean guardarPublicacion(long reporteId, UUID actor, boolean publicada) {
+        contexto(actor);
+        return em.createNativeQuery("""
+                INSERT INTO accesible.reporte_publicacion(reporte_id, publicada)
+                SELECT id, :publicada FROM accesible.reportes WHERE id=:id AND ciudadano_id=:actor
+                ON CONFLICT (reporte_id) DO UPDATE SET publicada=excluded.publicada
+                """).setParameter("publicada", publicada).setParameter("id", reporteId)
+                .setParameter("actor", actor).executeUpdate() != 0;
+    }
+
+    private boolean publicado(long reporteId) {
+        return (boolean) em.createNativeQuery("""
+                SELECT EXISTS (SELECT 1 FROM accesible.reporte_publicacion WHERE reporte_id=:id AND publicada)
+                """).setParameter("id", reporteId).getSingleResult();
+    }
+
     @Override public void limpiarCarga(UUID carga, boolean inmediata, Consumer<String> eliminar) {
         String expired = inmediata ? "" : " AND limpiar_despues <= now()";
         var rows = em.createNativeQuery("SELECT object_key FROM accesible.archivo_cargas WHERE id=:id"+expired+" FOR UPDATE")

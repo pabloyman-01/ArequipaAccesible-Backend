@@ -86,7 +86,7 @@ class PostgresIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     UUID id;
     @BeforeEach void setup() {
-        jdbc.execute("TRUNCATE accesible.auditoria, accesible.usuario_roles, accesible.usuarios, accesible.distritos, accesible.tipos_barrera, accesible.archivo_cargas, accesible.contadores_reporte, auth.users RESTART IDENTITY CASCADE");
+        jdbc.execute("TRUNCATE accesible.areas_municipales, accesible.auditoria, accesible.usuario_roles, accesible.usuarios, accesible.distritos, accesible.tipos_barrera, accesible.archivo_cargas, accesible.contadores_reporte, auth.users RESTART IDENTITY CASCADE");
         id = UUID.randomUUID();
         auth(id);
         when(decoder.decode(anyString())).thenAnswer(i -> {
@@ -204,7 +204,8 @@ class PostgresIntegrationTest {
     }
     @Test void migrationsValidAndAuthFkPresent() {
         flyway.validate();
-        assertThat(Arrays.stream(flyway.info().applied()).filter(m -> m.getVersion() != null)).hasSize(4);
+        assertThat(Arrays.stream(flyway.info().applied()).filter(m -> m.getVersion() != null)
+                .map(m -> m.getVersion().getVersion())).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_constraint WHERE conname='usuarios_auth_fk'",Integer.class)).isEqualTo(1);
     }
     @Test void frontendCorsAllowsOnlyConfiguredOriginAndAuthorizationHeader() throws Exception {
@@ -851,5 +852,118 @@ class PostgresIntegrationTest {
             assertThat(first.get(10,TimeUnit.SECONDS).codigo()).isNotEqualTo(second.get(10,TimeUnit.SECONDS).codigo());
         }
         assertThat(count("reportes")).isEqualTo(2); assertThat(count("archivo_cargas")).isZero();
+    }
+    @Test void publicMapOnlyShowsConsentedApproximateLocationsAndOwnerCanWithdraw() throws Exception {
+        prepararReporte();
+        UUID otro = otroCiudadano();
+        long publico = filaListado(id, 1, "2026-10-23T05:00:00Z", "RECIBIDO", "ALTA", 1, 1);
+        filaListado(otro, 2, "2026-10-23T05:00:00Z", "RECIBIDO", "MEDIA", 1, 1);
+        jdbc.update("UPDATE accesible.reportes SET latitud=-16.3989321 WHERE id=?", publico);
+        String ruta = "/api/reportes/" + publico + "/publicacion";
+        mvc.perform(get("/api/publico/mapa")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.puntos").isEmpty());
+        mvc.perform(patch(ruta).header("Authorization", "Bearer " + otro)
+                .contentType("application/json").content("{\"publicada\":true}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(patch(ruta).header("Authorization", bearer())
+                .contentType("application/json").content("{\"publicada\":true}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/publico/mapa").param("estado", "RECIBIDO").param("tipoBarreraId", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.puntos.length()").value(1))
+                .andExpect(jsonPath("$.puntos[0].latitud").value(-16.399))
+                .andExpect(jsonPath("$.puntos[0].cantidad").value(1))
+                .andExpect(jsonPath("$.puntos[0].reporteId").doesNotExist())
+                .andExpect(jsonPath("$.puntos[0].descripcion").doesNotExist());
+        mvc.perform(patch(ruta).header("Authorization", bearer())
+                .contentType("application/json").content("{\"publicada\":false}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/publico/mapa")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.puntos").isEmpty());
+    }
+
+    @Test void noticesContainOnlyTheCitizensOwnStateChanges() throws Exception {
+        prepararReporte();
+        UUID otro = otroCiudadano();
+        long propio = filaListado(id, 1, "2026-10-23T05:00:00Z", "RECIBIDO", "ALTA", 1, 1);
+        long ajeno = filaListado(otro, 2, "2026-10-23T05:00:00Z", "RECIBIDO", "MEDIA", 1, 1);
+        jdbc.update("INSERT INTO accesible.historial_estados(reporte_id,estado_nuevo,actor_id,fecha_cambio) VALUES (?,'RECIBIDO',?,now())", propio,id);
+        for (long reporte : new long[] {propio, ajeno}) {
+            jdbc.update("""
+                INSERT INTO accesible.historial_estados(reporte_id,estado_anterior,estado_nuevo,actor_id,fecha_cambio)
+                VALUES (?,'RECIBIDO','EN_EVALUACION',?,now())
+                """, reporte,id);
+        }
+        mvc.perform(get("/api/reportes/avisos")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/reportes/avisos").header("Authorization", bearer())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].reporteId").value(propio))
+                .andExpect(jsonPath("$[0].estado").value("EN_EVALUACION"));
+    }
+
+    @Test void pilotPriorityCountsNearbyOpenReportsAndKeepsManualCorrection() throws Exception {
+        prepararReporte();
+        long reporte = filaListado(id, 1, "2026-10-23T05:00:00Z", "RECIBIDO", "ALTA", 1, 1);
+        filaListado(id, 2, "2026-10-23T05:00:00Z", "RECIBIDO", "ALTA", 1, 1);
+        filaListado(id, 3, "2026-10-23T05:00:00Z", "ATENDIDO", "ALTA", 1, 1);
+        String ruta = "/api/admin/reportes/" + reporte + "/prioridad";
+        mvc.perform(get(ruta).header("Authorization", bearer())).andExpect(status().isForbidden());
+        admin(id);
+        mvc.perform(get(ruta).header("Authorization", bearer())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reportesCercanos").value(1));
+        mvc.perform(put(ruta).header("Authorization", bearer()).contentType("application/json")
+                .content("""
+                    {"tipo":"SIN_RAMPA","zonaSensible":true,"flujoPeatonal":4,"correccion":"ALTA"}
+                    """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.prioridad.nivelAplicado").value("ALTA"));
+        mvc.perform(get("/api/admin/prioridades").header("Authorization", bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].prioridad.reporteId").value(reporte))
+                .andExpect(jsonPath("$[0].prioridad.datos.correccion").value("ALTA"));
+    }
+
+    @Test void assistedReportUsesCodeOnceAndBelongsOnlyToTheHolder() throws Exception {
+        prepararReporte();
+        UUID asistente = otroCiudadano();
+        var emitida = mvc.perform(post("/api/reportes/autorizaciones").header("Authorization", bearer()))
+                .andExpect(status().isOk()).andReturn();
+        String codigo = json.readTree(emitida.getResponse().getContentAsString()).get("codigo").asText();
+        var datos = json.readTree(datosReporte());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) datos).put("codigoAutorizacion", codigo);
+        var creado = mvc.perform(multipart("/api/reportes").file(datos(datos.toString())).file(foto())
+                .header("Authorization", "Bearer " + asistente)).andExpect(status().isCreated()).andReturn();
+        long reporte = json.readTree(creado.getResponse().getContentAsString()).get("id").asLong();
+        assertThat(jdbc.queryForObject("SELECT ciudadano_id FROM accesible.reportes WHERE id=?", UUID.class,reporte)).isEqualTo(id);
+        assertThat(jdbc.queryForObject("SELECT actor_id FROM accesible.historial_estados WHERE reporte_id=?", UUID.class,reporte))
+                .isEqualTo(asistente);
+        mvc.perform(get("/api/reportes/" + reporte).header("Authorization", "Bearer " + asistente))
+                .andExpect(status().isNotFound());
+        mvc.perform(multipart("/api/reportes").file(datos(datos.toString())).file(foto())
+                .header("Authorization", "Bearer " + asistente)).andExpect(status().isUnprocessableEntity());
+    }
+    @Test void municipalAssignmentUsesConfiguredAreaAndWritesHistoryAsRuntimeRole() throws Exception {
+        prepararReporte();
+        long reporte = filaListado(id, 1, "2026-10-23T05:00:00Z", "EN_EVALUACION", "ALTA", 1, 1);
+        mvc.perform(get("/api/admin/areas").header("Authorization", bearer())).andExpect(status().isForbidden());
+        admin(id);
+        mvc.perform(get("/api/admin/areas").header("Authorization", bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        long area = jdbc.queryForObject("""
+                INSERT INTO accesible.areas_municipales(codigo,nombre)
+                VALUES ('MUNICIPAL-TEST','Área municipal de prueba') RETURNING id
+                """, Long.class);
+        jdbc.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='assignment_runtime_test') THEN CREATE ROLE assignment_runtime_test LOGIN NOSUPERUSER NOBYPASSRLS; END IF; END $$");
+        executeScript(script("configure-runtime-role.sql").replace(":'runtime_role'","'assignment_runtime_test'")
+                .replace(":\"runtime_role\"","\"assignment_runtime_test\""));
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        var asignada = tx.execute(status -> {
+            jdbc.execute("SET LOCAL ROLE assignment_runtime_test");
+            return administracion.asignar(reporte, area, id);
+        });
+        assertThat(asignada.area().id()).isEqualTo(area);
+        mvc.perform(get("/api/admin/reportes/" + reporte + "/asignacion").header("Authorization", bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.area.id").value(area));
+        assertThat(jdbc.queryForObject("SELECT estado FROM accesible.reportes WHERE id=?", String.class, reporte))
+                .isEqualTo("ASIGNADO");
+        assertThat(jdbc.queryForObject("SELECT estado_nuevo FROM accesible.historial_estados WHERE reporte_id=?", String.class, reporte))
+                .isEqualTo("ASIGNADO");
     }
 }

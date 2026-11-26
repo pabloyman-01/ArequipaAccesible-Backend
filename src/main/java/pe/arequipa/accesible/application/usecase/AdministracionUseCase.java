@@ -23,6 +23,22 @@ public class AdministracionUseCase {
     public AdministracionRepositoryPort.ReporteActualizado cambiarReporte(long id, TransicionReporte cambio, UUID actor) {
         autorizar(actor);return administracion.cambiarEstadoReporte(id,cambio,actor);
     }
+    public List<AdministracionRepositoryPort.AreaMunicipal> areas(UUID actor) {
+        autorizar(actor);
+        return administracion.areas();
+    }
+
+    public Optional<AdministracionRepositoryPort.Asignacion> asignacion(long reporte, UUID actor) {
+        autorizar(actor);
+        return administracion.asignacion(reporte);
+    }
+
+    public AdministracionRepositoryPort.Asignacion asignar(long reporte, long area, UUID actor) {
+        autorizar(actor);
+        if (area <= 0) throw new AdministracionException(AREA_INVALIDA);
+        return administracion.asignar(reporte, area, actor);
+    }
+
     public record PaginaUsuarios(List<ResumenUsuario> elementos, int limite, boolean hayMas, UUID siguienteCursor) {
         public PaginaUsuarios { elementos=List.copyOf(elementos); }
     }

@@ -1,6 +1,12 @@
 package pe.arequipa.accesible.application.usecase;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HexFormat;
 import java.util.UUID;
 import java.util.List;
 import pe.arequipa.accesible.domain.model.*;
@@ -27,6 +33,34 @@ public class ReportesUseCase {
         return actor;
     }
     public Reporte crear(CrearReporte datos, byte[] contenido, String mime, UUID actorId) {
+        return crear(datos, contenido, mime, actorId, null);
+    }
+
+    public record AutorizacionEmitida(String codigo, Instant venceEn) {}
+
+    public AutorizacionEmitida emitirAutorizacion(UUID titular) {
+        if (!actor(titular).roles().contains(Rol.CIUDADANO)) throw new ReporteException(SIN_PERMISO);
+        var codigo = UUID.randomUUID();
+        var vence = clock.instant().plus(Duration.ofHours(24));
+        reportes.emitirAutorizacion(titular, hash(codigo), vence);
+        return new AutorizacionEmitida(codigo.toString(), vence);
+    }
+
+    public void revocarAutorizacion(UUID titular) {
+        if (!actor(titular).roles().contains(Rol.CIUDADANO)) throw new ReporteException(SIN_PERMISO);
+        reportes.revocarAutorizacion(titular, clock.instant());
+    }
+
+    private static String hash(UUID codigo) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(codigo.toString().getBytes(StandardCharsets.US_ASCII)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    public Reporte crear(CrearReporte datos, byte[] contenido, String mime, UUID actorId, UUID codigoAutorizacion) {
         var actor = actor(actorId);
         if (!actor.roles().contains(Rol.CIUDADANO)) throw new ReporteException(SIN_PERMISO);
         if (!habilitado) throw new ReporteException(NO_CONFIGURADO);
@@ -35,6 +69,10 @@ public class ReportesUseCase {
                 || datos.descripcion() == null || datos.descripcion().isBlank() || datos.descripcion().length() > 3000
                 || datos.direccionReferencia() == null || datos.direccionReferencia().isBlank()
                 || datos.direccionReferencia().length() > 500) throw new ReporteException(INVALIDO);
+        String autorizacion = codigoAutorizacion == null ? null : hash(codigoAutorizacion);
+        if (autorizacion != null && (datos.publicarEnMapa() || !reportes.tieneAutorizacion(autorizacion, actorId))) {
+            throw new ReporteException(AUTORIZACION_INVALIDA);
+        }
         area.validar(datos.latitud(),datos.longitud());
         reportes.validarCatalogos(datos);
         var imagen = imagenes.validar(contenido,mime);
@@ -42,7 +80,11 @@ public class ReportesUseCase {
         UUID carga = reportes.reservarCarga(actorId,key,limite);
         // A failed/ambiguous upload keeps the durable intent for delayed reconciliation.
         storage.subir(key,imagen);
-        try { return reportes.crear(datos,actorId,carga,imagen,clock.instant()); }
+        try {
+            var ahora = clock.instant();
+            return autorizacion == null ? reportes.crear(datos,actorId,carga,imagen,ahora)
+                    : reportes.crearAsistido(datos,actorId,autorizacion,carga,imagen,ahora);
+        }
         catch (RuntimeException e) {
             // If COMMIT succeeded but the connection failed, the intent is already gone:
             // limpiarCarga then does nothing, preserving the committed report's evidence.
@@ -50,6 +92,21 @@ public class ReportesUseCase {
             throw e;
         }
     }
+    public List<PuntoMapa> mapa(EstadoReporte estado, Long tipoBarreraId) {
+        if (tipoBarreraId != null && tipoBarreraId <= 0) throw new ReporteException(CONSULTA_INVALIDA);
+        return reportes.mapa(estado, tipoBarreraId);
+    }
+
+    public List<AvisoReporte> avisos(UUID actorId) {
+        if (!actor(actorId).roles().contains(Rol.CIUDADANO)) throw new ReporteException(SIN_PERMISO);
+        return reportes.avisos(actorId);
+    }
+
+    public void cambiarPublicacion(long reporteId, UUID actorId, boolean publicada) {
+        if (!actor(actorId).roles().contains(Rol.CIUDADANO)) throw new ReporteException(SIN_PERMISO);
+        if (!reportes.cambiarPublicacion(reporteId, actorId, publicada)) throw new ReporteException(NO_ENCONTRADO);
+    }
+
     public Reporte consultar(long id, UUID actorId) {
         var actor = actor(actorId);
         return reportes.buscar(id,actorId,actor.roles().contains(Rol.ADMINISTRADOR))

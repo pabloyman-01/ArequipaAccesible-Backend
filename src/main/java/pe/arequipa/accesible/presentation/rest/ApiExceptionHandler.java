@@ -29,6 +29,7 @@ public class ApiExceptionHandler {
             case NO_ENCONTRADO -> error(404,"NO_ENCONTRADO","Recurso no encontrado");
             case TRANSICION_INVALIDA -> error(409,"TRANSICION_INVALIDA","La transición solicitada no está permitida");
             case ESTADO_CONFLICTO -> error(409,"ESTADO_CONFLICTO","El estado cambió o la operación dejaría sin acceso al administrador");
+            case AREA_INVALIDA -> error(422,"AREA_INVALIDA","El área municipal seleccionada no está disponible.");
             case MOTIVO_INVALIDO -> error(422,"MOTIVO_INVALIDO","Se requiere un motivo válido de hasta 500 caracteres");
             case CONSULTA_INVALIDA -> error(400,"FILTROS_INVALIDOS","Revise filtros, límite y cursor");
         };
@@ -44,6 +45,9 @@ public class ApiExceptionHandler {
             case NO_ENCONTRADO -> error(404,"NO_ENCONTRADO","Recurso no encontrado");
             case NO_CONFIGURADO -> error(503,"REPORTES_NO_CONFIGURADO","Registro de reportes pendiente de configuración");
             case STORAGE_NO_DISPONIBLE -> error(503,"STORAGE_NO_DISPONIBLE","Almacenamiento temporalmente no disponible");
+            case AUTORIZACION_INVALIDA -> error(422,"AUTORIZACION_INVALIDA","La autorización es inválida, venció o ya se utilizó. Solicita un código nuevo al titular.");
+            case CLASIFICACION_OCUPADA -> error(429,"CLASIFICACION_OCUPADA","La clasificación está ocupada. Intenta más tarde o conserva la selección manual.");
+            case CLASIFICACION_NO_DISPONIBLE -> error(503,"CLASIFICACION_NO_DISPONIBLE","La clasificación por foto no está disponible. Puedes continuar con la selección manual.");
             case LIMITE_EXCEDIDO -> ResponseEntity.status(429).header("Retry-After","60")
                     .body(ApiError.of(429,"LIMITE_EXCEDIDO","Límite de reportes por minuto alcanzado"));
             case CONFLICTO -> error(409,"REPORTE_CONFLICTO","No se pudo confirmar el reporte");
