@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!mvnw
+!pom.xml
+!.mvn/
+!.mvn/**
+!src/
+!src/**
+!ops/
+!ops/start-render.sh
