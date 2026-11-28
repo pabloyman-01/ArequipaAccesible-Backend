@@ -9,6 +9,8 @@ public interface ReporteRepositoryPort {
     void validarCatalogos(CrearReporte datos);
     UUID reservarCarga(UUID actor, String objectKey, int limitePorMinuto);
     Reporte crear(CrearReporte datos, UUID actor, UUID carga, ImagenValidada imagen, Instant fecha);
+    Optional<Reporte> buscarWhatsApp(UUID solicitud, UUID actor);
+    Reporte crearWhatsApp(CrearReporte datos, UUID actor, UUID solicitud, UUID carga, ImagenValidada imagen, Instant fecha);
     void emitirAutorizacion(UUID titular, String codigoHash, Instant vence);
     void revocarAutorizacion(UUID titular, Instant ahora);
     boolean tieneAutorizacion(String codigoHash, UUID asistente);

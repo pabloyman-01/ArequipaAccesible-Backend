@@ -59,3 +59,11 @@ app:
     url: ${SUPABASE_URL:}
     bucket: ${SUPABASE_STORAGE_BUCKET:reportes-evidencias}
     secret: ${SUPABASE_STORAGE_SECRET_KEY:}
+  whatsapp:
+    habilitado: ${WHATSAPP_HABILITADO:false}
+    phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+    graph-version: ${WHATSAPP_GRAPH_VERSION:}
+    verify-token: ${WHATSAPP_VERIFY_TOKEN:}
+    app-secret: ${WHATSAPP_APP_SECRET:}
+    access-token: ${WHATSAPP_ACCESS_TOKEN:}
+    frontend-url: ${WHATSAPP_FRONTEND_URL:}

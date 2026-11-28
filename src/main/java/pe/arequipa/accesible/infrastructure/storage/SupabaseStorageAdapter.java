@@ -1,16 +1,13 @@
 package pe.arequipa.accesible.infrastructure.storage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.*;
-import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.*;
-import java.util.concurrent.Flow;
 import pe.arequipa.accesible.domain.model.*;
 import pe.arequipa.accesible.domain.port.out.ArchivoStoragePort;
+import pe.arequipa.accesible.infrastructure.http.CuerpoHttpLimitado;
 import static pe.arequipa.accesible.domain.model.ReporteException.Motivo.*;
 
 /** HTTP paths follow Supabase Storage's published REST contract. No user JWT is forwarded. */
@@ -34,7 +31,7 @@ public class SupabaseStorageAdapter implements ArchivoStoragePort {
         return builder;
     }
     private HttpResponse<byte[]> send(HttpRequest request, int maxBytes) {
-        try { return http.send(request, info -> new LimitedBody(maxBytes)); }
+        try { return http.send(request, info -> new CuerpoHttpLimitado(maxBytes)); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new ReporteException(STORAGE_NO_DISPONIBLE); }
         catch (Exception e) { throw new ReporteException(STORAGE_NO_DISPONIBLE); }
     }
@@ -70,26 +67,5 @@ public class SupabaseStorageAdapter implements ArchivoStoragePort {
         var response=send(request("object/authenticated/"+bucket+"/"+key).GET().build(),ImagenValidada.MAX_BYTES);
         success(response);
         return response.body();
-    }
-    /** Bounds response memory, including errors. Request timeout covers the full subscriber. */
-    static final class LimitedBody implements HttpResponse.BodySubscriber<byte[]> {
-        private final int max;
-        private final ByteArrayOutputStream out=new ByteArrayOutputStream();
-        private final CompletableFuture<byte[]> result=new CompletableFuture<>();
-        private Flow.Subscription subscription;
-        LimitedBody(int max) { this.max=max; }
-        public CompletionStage<byte[]> getBody() { return result; }
-        public void onSubscribe(Flow.Subscription s) { subscription=s; s.request(1); }
-        public void onNext(List<ByteBuffer> buffers) {
-            for (var buffer:buffers) {
-                if (buffer.remaining() > max-out.size()) {
-                    subscription.cancel(); result.completeExceptionally(new IllegalStateException("Storage response too large")); return;
-                }
-                byte[] bytes=new byte[buffer.remaining()]; buffer.get(bytes); out.writeBytes(bytes);
-            }
-            subscription.request(1);
-        }
-        public void onError(Throwable e) { result.completeExceptionally(e); }
-        public void onComplete() { result.complete(out.toByteArray()); }
     }
 }

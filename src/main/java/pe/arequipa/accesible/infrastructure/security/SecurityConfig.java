@@ -23,6 +23,9 @@ public class SecurityConfig {
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a -> a
                 .requestMatchers(HttpMethod.GET,"/actuator/health","/actuator/health/**").permitAll()
+                .requestMatchers(HttpMethod.GET,"/api/whatsapp/webhook").permitAll()
+                .requestMatchers(HttpMethod.POST,"/api/whatsapp/webhook").permitAll()
+                .requestMatchers("/api/whatsapp/codigo").hasRole("CIUDADANO")
                 .requestMatchers(HttpMethod.GET,"/api/catalogos/distritos","/api/catalogos/tipos-barrera","/api/publico/mapa").permitAll()
                 .requestMatchers(HttpMethod.POST,"/api/reportes","/api/reportes/ia/sugerencia","/api/reportes/autorizaciones").hasRole("CIUDADANO")
                 .requestMatchers(HttpMethod.GET,"/api/reportes/ia","/api/reportes/avisos").hasRole("CIUDADANO")

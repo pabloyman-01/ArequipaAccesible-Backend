@@ -22,8 +22,13 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.flywaydb.core.Flyway;
 import pe.arequipa.accesible.application.command.*;
 import pe.arequipa.accesible.application.usecase.PerfilUseCase;
+import pe.arequipa.accesible.application.usecase.ReportesUseCase;
+import pe.arequipa.accesible.application.usecase.WhatsAppUseCase;
 import pe.arequipa.accesible.domain.model.*;
+import pe.arequipa.accesible.domain.model.WhatsApp.Entrada;
+import pe.arequipa.accesible.domain.model.WhatsApp.Tipo;
 import pe.arequipa.accesible.domain.port.out.*;
+import pe.arequipa.accesible.infrastructure.persistence.JdbcWhatsAppStore;
 import pe.arequipa.accesible.infrastructure.storage.LimpiezaArchivos;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.mock.web.MockMultipartFile;
@@ -79,6 +84,8 @@ class PostgresIntegrationTest {
     @MockitoBean JwtDecoder decoder;
     @MockitoBean ArchivoStoragePort storage;
     @Autowired ReporteRepositoryPort reportes;
+    @Autowired ReportesUseCase reportesUseCase;
+    @Autowired UsuarioRepositoryPort usuarios;
     @Autowired AdministracionRepositoryPort administracion;
     @Autowired DashboardRepositoryPort dashboard;
     @Autowired LimpiezaArchivos limpieza;
@@ -86,7 +93,7 @@ class PostgresIntegrationTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     UUID id;
     @BeforeEach void setup() {
-        jdbc.execute("TRUNCATE accesible.areas_municipales, accesible.auditoria, accesible.usuario_roles, accesible.usuarios, accesible.distritos, accesible.tipos_barrera, accesible.archivo_cargas, accesible.contadores_reporte, auth.users RESTART IDENTITY CASCADE");
+        jdbc.execute("TRUNCATE accesible.areas_municipales, accesible.auditoria, accesible.usuario_roles, accesible.usuarios, accesible.distritos, accesible.tipos_barrera, accesible.archivo_cargas, accesible.contadores_reporte, accesible.whatsapp_borrador, accesible.whatsapp_mensaje, auth.users RESTART IDENTITY CASCADE");
         id = UUID.randomUUID();
         auth(id);
         when(decoder.decode(anyString())).thenAnswer(i -> {
@@ -205,8 +212,94 @@ class PostgresIntegrationTest {
     @Test void migrationsValidAndAuthFkPresent() {
         flyway.validate();
         assertThat(Arrays.stream(flyway.info().applied()).filter(m -> m.getVersion() != null)
-                .map(m -> m.getVersion().getVersion())).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+                .map(m -> m.getVersion().getVersion())).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_constraint WHERE conname='usuarios_auth_fk'",Integer.class)).isEqualTo(1);
+    }
+    @Test void whatsappCreatesOnePrivateReportAndDeduplicatesTheWebhook() throws Exception {
+        prepararReporte();
+        byte[] imagen = png();
+        var store = new JdbcWhatsAppStore(jdbc, json);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        var outsideQueue = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        outsideQueue.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+        var bot = new WhatsAppUseCase(usuarios, reportes, store, reportesUseCase,
+                borrador -> outsideQueue.execute(status -> reportesUseCase.crearWhatsApp(borrador.reporte(),
+                        () -> new ReportesUseCase.FotoContenido("image/png", imagen), borrador.ciudadano(), borrador.solicitud())),
+                java.time.Clock.systemUTC(), "https://app.example.test/ciudadano/cuenta");
+        var codigo = bot.emitir(id);
+        String remitente = "51900000001";
+        var pasos = List.of(
+                WhatsAppUseCase.entradaTexto("vincular", remitente, codigo.codigo()),
+                WhatsAppUseCase.entradaTexto("tipo", remitente, "1"),
+                new Entrada("foto", remitente, Tipo.FOTO, "12345", null, null),
+                new Entrada("ubicacion", remitente, Tipo.UBICACION, null, new java.math.BigDecimal("-16.40"), new java.math.BigDecimal("-71.53")),
+                WhatsAppUseCase.entradaTexto("distrito", remitente, "1"),
+                WhatsAppUseCase.entradaTexto("severidad", remitente, "2"),
+                WhatsAppUseCase.entradaTexto("referencia", remitente, "Frente al parque"),
+                WhatsAppUseCase.entradaTexto("descripcion", remitente, "La rampa está bloqueada"),
+                WhatsAppUseCase.entradaTexto("confirmar", remitente, "CONFIRMAR"));
+        store.almacenar(pasos);
+        store.almacenar(pasos);
+        assertThat(jdbc.queryForObject("SELECT entrada::text FROM accesible.whatsapp_mensaje WHERE id='vincular'",
+                String.class)).doesNotContain(codigo.codigo());
+        var respuestas = new ArrayList<String>();
+        for (var entrada : pasos) {
+            assertThat(tx.execute(status -> Boolean.valueOf(store.procesarSiguiente(bot))).booleanValue()).isTrue();
+            var respuesta = store.tomarRespuesta().orElseThrow();
+            assertThat(respuesta.id()).isEqualTo(entrada.id());
+            respuestas.add(respuesta.texto());
+            store.terminar(respuesta, true);
+        }
+        assertThat(tx.execute(status -> Boolean.valueOf(store.procesarSiguiente(bot))).booleanValue()).isFalse();
+        assertThat(respuestas.getLast()).containsPattern("ARQ-[0-9]{4}-000001").contains("RECIBIDO");
+        assertThat(count("reportes")).isEqualTo(1);
+        assertThat(count("reporte_fotos")).isEqualTo(1);
+        assertThat(count("reporte_publicacion")).isZero();
+        assertThat(count("whatsapp_borrador")).isZero();
+        assertThat(jdbc.queryForObject("SELECT ciudadano_id FROM accesible.reportes WHERE canal='WHATSAPP'", UUID.class))
+                .isEqualTo(id);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM accesible.whatsapp_mensaje WHERE remitente IS NOT NULL",
+                Integer.class)).isZero();
+        verify(storage, times(1)).subir(anyString(), any());
+
+        var solicitud = jdbc.queryForObject("SELECT whatsapp_solicitud_id FROM accesible.reportes", UUID.class);
+        var datos = new CrearReporte(1L, Severidad.MEDIA, "La rampa está bloqueada", 1L, "Frente al parque",
+                new java.math.BigDecimal("-16.40"), new java.math.BigDecimal("-71.53"));
+        var reintentado = reportesUseCase.crearWhatsApp(datos, () -> {
+            throw new AssertionError("Un reintento de una solicitud confirmada no debe volver a descargar la foto");
+        }, id, solicitud);
+        assertThat(respuestas.getLast()).contains(reintentado.codigo());
+        assertThat(count("reportes")).isEqualTo(1);
+
+        var repetido = WhatsAppUseCase.entradaTexto("codigo-reusado", "51900000002", codigo.codigo());
+        store.almacenar(List.of(repetido));
+        tx.execute(status -> store.procesarSiguiente(bot));
+        assertThat(store.tomarRespuesta().orElseThrow().texto()).contains("venció o ya se usó");
+        assertThat(count("whatsapp_borrador")).isZero();
+    }
+
+    @Test void whatsappQueueWorksWithRestrictedRuntimeRole() throws Exception {
+        prepararReporte();
+        jdbc.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='whatsapp_runtime_test') THEN CREATE ROLE whatsapp_runtime_test LOGIN NOSUPERUSER NOBYPASSRLS; END IF; END $$");
+        executeScript(script("configure-runtime-role.sql").replace(":'runtime_role'","'whatsapp_runtime_test'")
+                .replace(":\"runtime_role\"","\"whatsapp_runtime_test\""));
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        var store = new JdbcWhatsAppStore(jdbc, json);
+        var imagen = new ImagenValidada(png(), "image/png", "png");
+        tx.executeWithoutResult(status -> {
+            jdbc.execute("SET LOCAL ROLE whatsapp_runtime_test");
+            store.emitir(id, "a".repeat(64), Instant.now().plusSeconds(60));
+            assertThat(store.canjear("a".repeat(64))).contains(id);
+            store.almacenar(List.of(WhatsAppUseCase.entradaTexto("hola", "51900000003", "Hola")));
+            assertThat(count("whatsapp_mensaje")).isEqualTo(1);
+            var datos = new CrearReporte(1L, Severidad.BAJA, "Rampa dañada", 1L, "Frente a la plaza",
+                    new java.math.BigDecimal("-16.40"), new java.math.BigDecimal("-71.53"));
+            var solicitud = UUID.randomUUID();
+            var carga = reportes.reservarCarga(id, "evidencias/" + UUID.randomUUID() + ".png", 5);
+            var creado = reportes.crearWhatsApp(datos, id, solicitud, carga, imagen, Instant.now());
+            assertThat(creado.ciudadanoId()).isEqualTo(id);
+            assertThat(reportes.buscarWhatsApp(solicitud, id)).isPresent();
+        });
     }
     @Test void frontendCorsAllowsOnlyConfiguredOriginAndAuthorizationHeader() throws Exception {
         mvc.perform(options("/api/reportes").header("Origin","http://localhost:3000")

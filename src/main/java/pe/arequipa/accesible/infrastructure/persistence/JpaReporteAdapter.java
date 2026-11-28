@@ -48,15 +48,34 @@ public class JpaReporteAdapter implements ReporteRepositoryPort {
         return id;
     }
     @Override public Reporte crear(CrearReporte d, UUID actor, UUID carga, ImagenValidada imagen, Instant fecha) {
-        return crear(d, actor, null, carga, imagen, fecha);
+        return crear(d, actor, null, carga, imagen, fecha, null);
     }
 
     @Override
     public Reporte crearAsistido(CrearReporte d, UUID actor, String codigoHash, UUID carga, ImagenValidada imagen, Instant fecha) {
-        return crear(d, actor, codigoHash, carga, imagen, fecha);
+        return crear(d, actor, codigoHash, carga, imagen, fecha, null);
     }
 
-    private Reporte crear(CrearReporte d, UUID actor, String codigoHash, UUID carga, ImagenValidada imagen, Instant fecha) {
+    @Override @Transactional(readOnly=true)
+    public Optional<Reporte> buscarWhatsApp(UUID solicitud, UUID actor) {
+        return em.createQuery("""
+                SELECT r FROM ReporteEntity r WHERE r.whatsappSolicitudId=:solicitud AND r.ciudadanoId=:actor
+                """, ReporteEntity.class).setParameter("solicitud",solicitud).setParameter("actor",actor)
+                .getResultList().stream().findFirst().map(this::map);
+    }
+
+    @Override public Reporte crearWhatsApp(CrearReporte d, UUID actor, UUID solicitud, UUID carga,
+            ImagenValidada imagen, Instant fecha) {
+        // Serializa el mismo envío incluso si dos entregas alcanzan esta transacción.
+        em.createNativeQuery("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(:solicitud,42))")
+                .setParameter("solicitud","whatsapp:"+solicitud).getSingleResult();
+        if (buscarWhatsApp(solicitud, actor).isPresent()) throw new ReporteException(CONFLICTO);
+        contexto(actor);
+        return crear(d, actor, null, carga, imagen, fecha, solicitud);
+    }
+
+    private Reporte crear(CrearReporte d, UUID actor, String codigoHash, UUID carga, ImagenValidada imagen,
+            Instant fecha, UUID solicitudWhatsApp) {
         var keys = em.createNativeQuery("SELECT object_key FROM accesible.archivo_cargas WHERE id=:id FOR UPDATE")
                 .setParameter("id",carga).getResultList();
         if (keys.isEmpty()) throw new ReporteException(CONFLICTO);
@@ -74,7 +93,9 @@ public class JpaReporteAdapter implements ReporteRepositoryPort {
         r.codigo = "ARQ-%04d-%06d".formatted(anio,((Number)secuencia.getFirst()).longValue());
         r.ciudadanoId=titular; r.tipoBarreraId=d.tipoBarreraId(); r.distritoId=d.distritoId();
         r.severidad=d.severidadDeclarada().name(); r.descripcion=d.descripcion().strip(); r.direccion=d.direccionReferencia().strip();
-        r.latitud=d.latitud(); r.longitud=d.longitud(); r.estado="RECIBIDO"; r.canal="WEB"; r.creado=fecha; r.actualizado=fecha;
+        r.latitud=d.latitud(); r.longitud=d.longitud(); r.estado="RECIBIDO"; r.creado=fecha; r.actualizado=fecha;
+        r.canal=solicitudWhatsApp==null?"WEB":"WHATSAPP";
+        r.whatsappSolicitudId=solicitudWhatsApp;
         em.persist(r);
         if (d.publicarEnMapa()) guardarPublicacion(r.id, actor, true);
         var f = new FotoEntity();

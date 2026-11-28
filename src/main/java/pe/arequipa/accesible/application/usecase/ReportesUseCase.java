@@ -9,6 +9,8 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Supplier;
 import pe.arequipa.accesible.domain.model.*;
 import pe.arequipa.accesible.domain.port.out.*;
 import static pe.arequipa.accesible.domain.model.ReporteException.Motivo.*;
@@ -61,6 +63,20 @@ public class ReportesUseCase {
     }
 
     public Reporte crear(CrearReporte datos, byte[] contenido, String mime, UUID actorId, UUID codigoAutorizacion) {
+        return crear(datos, () -> new FotoContenido(mime, contenido), actorId, codigoAutorizacion, null);
+    }
+
+    public Reporte crearWhatsApp(CrearReporte datos, Supplier<FotoContenido> foto, UUID actorId, UUID solicitud) {
+        Objects.requireNonNull(solicitud);
+        return crear(datos, foto, actorId, null, solicitud);
+    }
+
+    public void validarUbicacion(java.math.BigDecimal latitud, java.math.BigDecimal longitud) {
+        area.validar(latitud, longitud);
+    }
+
+    private Reporte crear(CrearReporte datos, Supplier<FotoContenido> foto, UUID actorId,
+            UUID codigoAutorizacion, UUID solicitudWhatsApp) {
         var actor = actor(actorId);
         if (!actor.roles().contains(Rol.CIUDADANO)) throw new ReporteException(SIN_PERMISO);
         if (!habilitado) throw new ReporteException(NO_CONFIGURADO);
@@ -69,19 +85,28 @@ public class ReportesUseCase {
                 || datos.descripcion() == null || datos.descripcion().isBlank() || datos.descripcion().length() > 3000
                 || datos.direccionReferencia() == null || datos.direccionReferencia().isBlank()
                 || datos.direccionReferencia().length() > 500) throw new ReporteException(INVALIDO);
+        if (solicitudWhatsApp != null) {
+            if (datos.publicarEnMapa()) throw new ReporteException(INVALIDO);
+            var anterior = reportes.buscarWhatsApp(solicitudWhatsApp, actorId);
+            if (anterior.isPresent()) return anterior.get();
+        }
         String autorizacion = codigoAutorizacion == null ? null : hash(codigoAutorizacion);
         if (autorizacion != null && (datos.publicarEnMapa() || !reportes.tieneAutorizacion(autorizacion, actorId))) {
             throw new ReporteException(AUTORIZACION_INVALIDA);
         }
-        area.validar(datos.latitud(),datos.longitud());
+        validarUbicacion(datos.latitud(),datos.longitud());
         reportes.validarCatalogos(datos);
-        var imagen = imagenes.validar(contenido,mime);
+        var contenido = foto.get();
+        var imagen = imagenes.validar(contenido.contenido(),contenido.mimeType());
         String key = "evidencias/"+UUID.randomUUID()+"."+imagen.extension();
         UUID carga = reportes.reservarCarga(actorId,key,limite);
         // A failed/ambiguous upload keeps the durable intent for delayed reconciliation.
         storage.subir(key,imagen);
         try {
             var ahora = clock.instant();
+            if (solicitudWhatsApp != null) {
+                return reportes.crearWhatsApp(datos, actorId, solicitudWhatsApp, carga, imagen, ahora);
+            }
             return autorizacion == null ? reportes.crear(datos,actorId,carga,imagen,ahora)
                     : reportes.crearAsistido(datos,actorId,autorizacion,carga,imagen,ahora);
         }
@@ -89,6 +114,9 @@ public class ReportesUseCase {
             // If COMMIT succeeded but the connection failed, the intent is already gone:
             // limpiarCarga then does nothing, preserving the committed report's evidence.
             try { reportes.limpiarCarga(carga,true,storage::eliminar); } catch (RuntimeException ignored) { /* durable intent remains */ }
+            if (solicitudWhatsApp != null) {
+                return reportes.buscarWhatsApp(solicitudWhatsApp, actorId).orElseThrow(() -> e);
+            }
             throw e;
         }
     }

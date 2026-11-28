@@ -47,7 +47,11 @@ GRANT USAGE ON SEQUENCE accesible.reportes_id_seq, accesible.reporte_fotos_id_se
 DROP POLICY IF EXISTS backend_read ON accesible.reportes;
 CREATE POLICY backend_read ON accesible.reportes FOR SELECT TO :"runtime_role" USING (true);
 DROP POLICY IF EXISTS backend_create ON accesible.reportes;
-CREATE POLICY backend_create ON accesible.reportes FOR INSERT TO :"runtime_role" WITH CHECK (estado='RECIBIDO' AND canal='WEB');
+CREATE POLICY backend_create ON accesible.reportes FOR INSERT TO :"runtime_role" WITH CHECK (
+    estado='RECIBIDO' AND (
+        canal='WEB' OR (canal='WHATSAPP' AND ciudadano_id=NULLIF(current_setting('app.actor_id',true),'')::uuid)
+    )
+);
 DROP POLICY IF EXISTS backend_read ON accesible.reporte_fotos;
 CREATE POLICY backend_read ON accesible.reporte_fotos FOR SELECT TO :"runtime_role" USING (true);
 DROP POLICY IF EXISTS backend_create ON accesible.reporte_fotos;
@@ -149,4 +153,13 @@ CREATE POLICY backend_assignment ON accesible.reporte_asignacion FOR INSERT TO :
         JOIN accesible.roles r ON r.id=ur.rol_id
         WHERE u.id=reporte_asignacion.actor_id AND u.estado_cuenta='ACTIVA' AND r.codigo='ADMINISTRADOR'
     ) AND EXISTS (SELECT 1 FROM accesible.areas_municipales a WHERE a.id=area_id AND a.activa));
+GRANT SELECT, INSERT, UPDATE, DELETE ON accesible.whatsapp_codigo, accesible.whatsapp_borrador,
+    accesible.whatsapp_mensaje TO :"runtime_role";
+GRANT USAGE ON SEQUENCE accesible.whatsapp_mensaje_orden_seq TO :"runtime_role";
+DROP POLICY IF EXISTS backend_whatsapp ON accesible.whatsapp_codigo;
+CREATE POLICY backend_whatsapp ON accesible.whatsapp_codigo TO :"runtime_role" USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS backend_whatsapp ON accesible.whatsapp_borrador;
+CREATE POLICY backend_whatsapp ON accesible.whatsapp_borrador TO :"runtime_role" USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS backend_whatsapp ON accesible.whatsapp_mensaje;
+CREATE POLICY backend_whatsapp ON accesible.whatsapp_mensaje TO :"runtime_role" USING (true) WITH CHECK (true);
 COMMIT;

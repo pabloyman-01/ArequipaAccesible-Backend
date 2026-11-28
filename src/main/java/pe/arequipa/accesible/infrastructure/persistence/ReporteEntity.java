@@ -20,6 +20,7 @@ public class ReporteEntity {
     @Column(nullable=false,precision=10,scale=7) BigDecimal longitud;
     @Column(nullable=false,length=20) String estado;
     @Column(nullable=false,length=20) String canal;
+    @Column(name="whatsapp_solicitud_id") UUID whatsappSolicitudId;
     @Column(name="fecha_creacion",nullable=false) Instant creado;
     @Column(name="fecha_actualizacion",nullable=false) Instant actualizado;
     protected ReporteEntity() {}
