@@ -26,7 +26,15 @@ class WhatsAppWebhookTest {
     private static final String SECRET = "app-secret-para-pruebas-locales";
     private final JdbcWhatsAppStore store = mock(JdbcWhatsAppStore.class);
     private final org.springframework.test.web.servlet.MockMvc mvc = MockMvcBuilders.standaloneSetup(
-            new WhatsAppController(mock(WhatsAppUseCase.class), store, new ObjectMapper(), VERIFY, SECRET, "12345")).build();
+            new WhatsAppController(mock(WhatsAppUseCase.class), store, new ObjectMapper(), VERIFY, SECRET,
+                    "12345", "+51900000000")).build();
+
+    @Test void exposesThePublicNumberWithoutTheMetaIdOrSecrets() throws Exception {
+        mvc.perform(get("/api/whatsapp/codigo"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().json("{\"habilitado\":true,\"numero\":\"51900000000\"}",
+                        org.springframework.test.json.JsonCompareMode.STRICT));
+    }
 
     @Test void verificationEchoesChallengeOnlyForTheConfiguredToken() throws Exception {
         mvc.perform(get(WEBHOOK).param("hub.mode", "subscribe").param("hub.verify_token", VERIFY)

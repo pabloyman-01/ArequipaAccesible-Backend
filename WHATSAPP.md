@@ -4,7 +4,7 @@ El piloto HU04 usa WhatsApp Cloud API de Meta. Atiende conversaciones iniciadas 
 
 ## Flujo del ciudadano
 
-1. Abre **Mi cuenta** en la web, genera un código de WhatsApp y pégalo en el chat oficial. El código vence en 10 minutos y se consume al abrir un borrador.
+1. Abre **Mi cuenta** en la web y genera un código de WhatsApp. Pulsa **Abrir chat en WhatsApp** y pega allí el código. Vence en 10 minutos y se consume al abrir un borrador.
 2. Elige el tipo de barrera del catálogo, envía una foto JPG o PNG de hasta 5 MB y comparte la ubicación desde **Adjuntar → Ubicación**.
 3. Indica el distrito, la severidad, una referencia y la descripción. El bot muestra un resumen para que puedas revisarlo.
 4. Escribe **CONFIRMAR** para registrar el reporte o **CANCELAR** para descartar el borrador. Al registrar, el bot devuelve el código `ARQ-AAAA-NNNNNN` y el estado inicial **RECIBIDO**. El seguimiento se hace en **Mis Reportes**.
@@ -24,7 +24,7 @@ El borrador vence tras 30 minutos de inactividad. La ubicación debe estar en el
 1. En Meta for Developers agrega **WhatsApp** a la app. En **WhatsApp → API Setup**, selecciona el número de prueba de Meta o registra el número de WhatsApp Business del piloto. Para el número de prueba, agrega y verifica el teléfono receptor de la prueba en el panel de Meta.
 2. Identifica el **Phone Number ID** y la versión de Graph de la app. Prepara un token con permiso `whatsapp_business_messaging`, el **App Secret** y un token aleatorio para verificar el webhook. El **Phone Number ID** es un identificador de Meta distinto del número que abre el ciudadano.
 3. Usa un backend y un frontend de prueba, con sus ramas de integración y una base de desarrollo. Aplica V9 con Flyway, ejecuta `ops/configure-runtime-role.sql` para el rol de aplicación y configura el bucket privado y el área piloto.
-4. Configura las variables del servidor según `.env.example`. En Render, guárdalas en **Environment** del backend. `WHATSAPP_FRONTEND_URL` debe ser el origen HTTPS del frontend de prueba. Guarda `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET` y `WHATSAPP_VERIFY_TOKEN` como secretos. Habilita `WHATSAPP_HABILITADO=true` cuando el entorno tenga todas las variables.
+4. Configura las variables del servidor según `.env.example`. En Render, guárdalas en **Environment** del backend. `WHATSAPP_FRONTEND_URL` debe ser el origen HTTPS del frontend de prueba y `WHATSAPP_PUBLIC_NUMBER` el número del piloto con su prefijo internacional. Guarda `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET` y `WHATSAPP_VERIFY_TOKEN` como secretos. Habilita `WHATSAPP_HABILITADO=true` cuando el entorno tenga todas las variables.
 5. En **WhatsApp → Configuration**, registra el callback `https://<backend-de-prueba>/api/whatsapp/webhook` con el mismo token de verificación y suscribe el campo `messages`. Si la app usa una cuenta empresarial propia, verifica también que la app está suscrita a esa cuenta en Meta.
 6. Abre **Mi cuenta** en el frontend de prueba, inicia el chat con el número del piloto y ejecuta los escenarios siguientes. Confirma que puedes abrir tu reporte desde **Mis Reportes**.
 

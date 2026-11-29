@@ -11,7 +11,6 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -45,11 +44,13 @@ public class WhatsAppController {
     private final byte[] verifyToken;
     private final byte[] appSecret;
     private final String phoneId;
+    private final String numero;
 
     public WhatsAppController(WhatsAppUseCase bot, JdbcWhatsAppStore store, ObjectMapper json,
             @Value("${app.whatsapp.verify-token}") String verifyToken,
             @Value("${app.whatsapp.app-secret}") String appSecret,
-            @Value("${app.whatsapp.phone-number-id}") String phoneId) {
+            @Value("${app.whatsapp.phone-number-id}") String phoneId,
+            @Value("${app.whatsapp.public-number:}") String numero) {
         if (!verifyToken.matches("[!-~]{24,128}") || !appSecret.matches("[!-~]{24,128}")) {
             throw new IllegalArgumentException("Configura el token de verificación y el App Secret de WhatsApp.");
         }
@@ -59,11 +60,17 @@ public class WhatsAppController {
         this.verifyToken = verifyToken.getBytes(StandardCharsets.UTF_8);
         this.appSecret = appSecret.getBytes(StandardCharsets.UTF_8);
         this.phoneId = phoneId;
+        this.numero = numero.startsWith("+") ? numero.substring(1) : numero;
+        if (!this.numero.isEmpty() && !this.numero.matches("[1-9][0-9]{6,14}")) {
+            throw new IllegalArgumentException("Configura el número público de WhatsApp con su prefijo de país.");
+        }
     }
 
+    public record Disponibilidad(boolean habilitado, String numero) {}
+
     @GetMapping("/codigo")
-    public ResponseEntity<Map<String, Boolean>> disponible() {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("habilitado", true));
+    public ResponseEntity<Disponibilidad> disponible() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Disponibilidad(true, numero));
     }
 
     @PostMapping("/codigo")

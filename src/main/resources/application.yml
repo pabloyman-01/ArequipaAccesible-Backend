@@ -61,6 +61,7 @@ app:
     secret: ${SUPABASE_STORAGE_SECRET_KEY:}
   whatsapp:
     habilitado: ${WHATSAPP_HABILITADO:false}
+    public-number: ${WHATSAPP_PUBLIC_NUMBER:}
     phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
     graph-version: ${WHATSAPP_GRAPH_VERSION:}
     verify-token: ${WHATSAPP_VERIFY_TOKEN:}
