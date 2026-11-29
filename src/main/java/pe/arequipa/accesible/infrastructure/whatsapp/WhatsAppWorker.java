@@ -14,12 +14,12 @@ public class WhatsAppWorker {
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(WhatsAppWorker.class);
     private final JdbcWhatsAppStore store;
     private final WhatsAppUseCase bot;
-    private final MetaWhatsAppClient meta;
+    private final WhatsAppMensajeria mensajeria;
 
-    public WhatsAppWorker(JdbcWhatsAppStore store, WhatsAppUseCase bot, MetaWhatsAppClient meta) {
+    public WhatsAppWorker(JdbcWhatsAppStore store, WhatsAppUseCase bot, WhatsAppMensajeria mensajeria) {
         this.store = store;
         this.bot = bot;
-        this.meta = meta;
+        this.mensajeria = mensajeria;
     }
 
     @Scheduled(fixedDelay = 2_000)
@@ -35,11 +35,11 @@ public class WhatsAppWorker {
     private void responder(JdbcWhatsAppStore.Envio envio) {
         boolean aceptado = false;
         try {
-            meta.responder(envio.remitente(), envio.texto());
+            mensajeria.responder(envio.remitente(), envio.texto());
             aceptado = true;
         } catch (ReporteException e) {
             // Una respuesta incierta no se repite automáticamente para evitar mensajes duplicados.
-            LOG.warn("Meta no confirmó la aceptación de una respuesta de WhatsApp");
+            LOG.warn("El proveedor no confirmó la aceptación de una respuesta de WhatsApp");
         } finally {
             store.terminar(envio, aceptado);
         }

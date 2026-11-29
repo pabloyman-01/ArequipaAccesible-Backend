@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import pe.arequipa.accesible.application.usecase.WhatsAppUseCase;
 import pe.arequipa.accesible.domain.model.WhatsApp.Borrador;
 import pe.arequipa.accesible.domain.model.WhatsApp.Entrada;
+import pe.arequipa.accesible.domain.model.WhatsApp.Tipo;
 import pe.arequipa.accesible.domain.port.out.WhatsAppCodigoPort;
 
 @Repository
@@ -52,6 +53,20 @@ public class JdbcWhatsAppStore implements WhatsAppCodigoPort {
                     ON CONFLICT (id) DO NOTHING
                     """, entrada.id(), entrada.remitente(), escribir(entrada));
         }
+    }
+
+    public void almacenarPrivado(Entrada entrada, boolean inicioSolicitado) {
+        String hash = entrada.tipo() == Tipo.CODIGO ? entrada.contenido() : null;
+        db.update("""
+                INSERT INTO accesible.whatsapp_mensaje(id,remitente,entrada)
+                SELECT ?,?,cast(? as jsonb)
+                WHERE ? OR EXISTS (
+                    SELECT 1 FROM accesible.whatsapp_borrador WHERE remitente=? AND vence_en>clock_timestamp()
+                ) OR EXISTS (
+                    SELECT 1 FROM accesible.whatsapp_codigo WHERE codigo_hash=? AND vence_en>clock_timestamp()
+                )
+                ON CONFLICT (id) DO NOTHING
+                """, entrada.id(), entrada.remitente(), escribir(entrada), inicioSolicitado, entrada.remitente(), hash);
     }
 
     @Transactional

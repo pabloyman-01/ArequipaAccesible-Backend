@@ -11,7 +11,6 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,8 +19,6 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -36,46 +33,27 @@ import pe.arequipa.accesible.infrastructure.persistence.JdbcWhatsAppStore;
 @RestController
 @RequestMapping("/api/whatsapp")
 @ConditionalOnProperty(name = "app.whatsapp.habilitado", havingValue = "true")
+@ConditionalOnProperty(name = "app.whatsapp.proveedor", havingValue = "meta", matchIfMissing = true)
 public class WhatsAppController {
     private static final int MAX_WEBHOOK_BYTES = 512 * 1024;
-    private final WhatsAppUseCase bot;
     private final JdbcWhatsAppStore store;
     private final ObjectMapper json;
     private final byte[] verifyToken;
     private final byte[] appSecret;
     private final String phoneId;
-    private final String numero;
 
-    public WhatsAppController(WhatsAppUseCase bot, JdbcWhatsAppStore store, ObjectMapper json,
+    public WhatsAppController(JdbcWhatsAppStore store, ObjectMapper json,
             @Value("${app.whatsapp.verify-token}") String verifyToken,
             @Value("${app.whatsapp.app-secret}") String appSecret,
-            @Value("${app.whatsapp.phone-number-id}") String phoneId,
-            @Value("${app.whatsapp.public-number:}") String numero) {
+            @Value("${app.whatsapp.phone-number-id}") String phoneId) {
         if (!verifyToken.matches("[!-~]{24,128}") || !appSecret.matches("[!-~]{24,128}")) {
             throw new IllegalArgumentException("Configura el token de verificación y el App Secret de WhatsApp.");
         }
-        this.bot = bot;
         this.store = store;
         this.json = json;
         this.verifyToken = verifyToken.getBytes(StandardCharsets.UTF_8);
         this.appSecret = appSecret.getBytes(StandardCharsets.UTF_8);
         this.phoneId = phoneId;
-        this.numero = numero.startsWith("+") ? numero.substring(1) : numero;
-        if (!this.numero.isEmpty() && !this.numero.matches("[1-9][0-9]{6,14}")) {
-            throw new IllegalArgumentException("Configura el número público de WhatsApp con su prefijo de país.");
-        }
-    }
-
-    public record Disponibilidad(boolean habilitado, String numero) {}
-
-    @GetMapping("/codigo")
-    public ResponseEntity<Disponibilidad> disponible() {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Disponibilidad(true, numero));
-    }
-
-    @PostMapping("/codigo")
-    public ResponseEntity<WhatsAppUseCase.Codigo> codigo(@AuthenticationPrincipal Jwt jwt) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(bot.emitir(UUID.fromString(jwt.getSubject())));
     }
 
     @GetMapping(value = "/webhook", produces = MediaType.TEXT_PLAIN_VALUE)

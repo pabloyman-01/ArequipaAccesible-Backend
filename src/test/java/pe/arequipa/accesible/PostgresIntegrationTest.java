@@ -290,8 +290,15 @@ class PostgresIntegrationTest {
             jdbc.execute("SET LOCAL ROLE whatsapp_runtime_test");
             store.emitir(id, "a".repeat(64), Instant.now().plusSeconds(60));
             assertThat(store.canjear("a".repeat(64))).contains(id);
-            store.almacenar(List.of(WhatsAppUseCase.entradaTexto("hola", "51900000003", "Hola")));
-            assertThat(count("whatsapp_mensaje")).isEqualTo(1);
+            store.almacenarPrivado(WhatsAppUseCase.entradaTexto("hola", "51900000003", "Hola"), false);
+            var codigo = WhatsAppUseCase.entradaTexto("codigo", "51900000003", UUID.randomUUID().toString());
+            store.almacenarPrivado(codigo, false);
+            assertThat(count("whatsapp_mensaje")).isZero();
+            store.emitir(id, codigo.contenido(), Instant.now().plusSeconds(60));
+            store.almacenarPrivado(codigo, false);
+            store.almacenarPrivado(codigo, false);
+            store.almacenarPrivado(WhatsAppUseCase.entradaTexto("inicio", "51900000003", "REPORTAR"), true);
+            assertThat(count("whatsapp_mensaje")).isEqualTo(2);
             var datos = new CrearReporte(1L, Severidad.BAJA, "Rampa dañada", 1L, "Frente a la plaza",
                     new java.math.BigDecimal("-16.40"), new java.math.BigDecimal("-71.53"));
             var solicitud = UUID.randomUUID();

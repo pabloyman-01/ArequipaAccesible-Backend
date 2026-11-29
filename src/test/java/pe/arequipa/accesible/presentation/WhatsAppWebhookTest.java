@@ -15,6 +15,7 @@ import pe.arequipa.accesible.domain.model.WhatsApp.Entrada;
 import pe.arequipa.accesible.domain.model.WhatsApp.Tipo;
 import pe.arequipa.accesible.infrastructure.persistence.JdbcWhatsAppStore;
 import pe.arequipa.accesible.presentation.rest.WhatsAppController;
+import pe.arequipa.accesible.presentation.rest.WhatsAppCuentaController;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -26,8 +27,8 @@ class WhatsAppWebhookTest {
     private static final String SECRET = "app-secret-para-pruebas-locales";
     private final JdbcWhatsAppStore store = mock(JdbcWhatsAppStore.class);
     private final org.springframework.test.web.servlet.MockMvc mvc = MockMvcBuilders.standaloneSetup(
-            new WhatsAppController(mock(WhatsAppUseCase.class), store, new ObjectMapper(), VERIFY, SECRET,
-                    "12345", "+51900000000")).build();
+            new WhatsAppController(store, new ObjectMapper(), VERIFY, SECRET, "12345"),
+            new WhatsAppCuentaController(mock(WhatsAppUseCase.class), "+51900000000")).build();
 
     @Test void exposesThePublicNumberWithoutTheMetaIdOrSecrets() throws Exception {
         mvc.perform(get("/api/whatsapp/codigo"))

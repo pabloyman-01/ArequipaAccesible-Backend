@@ -31,7 +31,7 @@ Esta rama requiere las migraciones **V5 a V8**. En desarrollo usa una base desec
 
 Para activar la sugerencia por foto, carga un modelo de visión local compatible con salidas estructuradas en Ollama, en `127.0.0.1:11434`, y establece `REPORTES_MODELO_VISION` con su nombre. Ejecuta Ollama con `OLLAMA_NO_CLOUD=1` para procesamiento local. Sin modelo configurado permanece disponible la selección manual. [Configuración local de Ollama](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
 
-La prioridad es experimental y requiere validación con reportes municipales antes de usarla para decidir atenciones. El piloto de WhatsApp HU04 requiere V9 y una cuenta de WhatsApp Cloud API. El [plan del chatbot](WHATSAPP.md) explica la activación, las pruebas y el alcance de los avisos por cambio de estado. Los detalles de las secciones siguientes documentan el alcance original hasta V4.
+La prioridad es experimental y requiere validación con reportes municipales antes de usarla para decidir atenciones. El piloto de WhatsApp HU04 requiere V9 y una sesión de WasenderAPI o de WhatsApp Cloud API. El [plan del chatbot](WHATSAPP.md) explica la activación, las pruebas y el alcance de los avisos por cambio de estado. Los detalles de las secciones siguientes documentan el alcance original hasta V4.
 
 ## Conectarse a la base compartida
 

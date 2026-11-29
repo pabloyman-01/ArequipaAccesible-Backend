@@ -15,7 +15,7 @@ import pe.arequipa.accesible.domain.model.ReporteException;
 import pe.arequipa.accesible.infrastructure.http.CuerpoHttpLimitado;
 import static pe.arequipa.accesible.domain.model.ReporteException.Motivo.*;
 
-public final class MetaWhatsAppClient {
+public final class MetaWhatsAppClient implements WhatsAppMensajeria {
     private final HttpClient http;
     private final ObjectMapper json;
     private final URI api;
@@ -30,7 +30,7 @@ public final class MetaWhatsAppClient {
         this.token = token;
     }
 
-    public FotoContenido foto(String mediaId) {
+    @Override public FotoContenido foto(String mediaId) {
         if (mediaId == null || !mediaId.matches("[0-9]{1,30}")) throw new ReporteException(FOTO_INVALIDA);
         var metadata = enviar(peticion(api.resolve(mediaId + "?phone_number_id=" + phoneId)).GET().build(), 64 * 1024);
         if (metadata.statusCode() == 404 || metadata.statusCode() == 410) throw new ReporteException(FOTO_INVALIDA);
@@ -52,7 +52,7 @@ public final class MetaWhatsAppClient {
         return new FotoContenido(mime, respuesta.body());
     }
 
-    public void responder(String destinatario, String texto) {
+    @Override public void responder(String destinatario, String texto) {
         if (!destinatario.matches("[1-9][0-9]{6,14}") || texto.length() > 4096) {
             throw new ReporteException(STORAGE_NO_DISPONIBLE);
         }

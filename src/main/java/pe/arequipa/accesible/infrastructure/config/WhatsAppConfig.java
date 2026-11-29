@@ -18,11 +18,14 @@ import pe.arequipa.accesible.domain.port.out.ReporteRepositoryPort;
 import pe.arequipa.accesible.domain.port.out.UsuarioRepositoryPort;
 import pe.arequipa.accesible.domain.port.out.WhatsAppCodigoPort;
 import pe.arequipa.accesible.infrastructure.whatsapp.MetaWhatsAppClient;
+import pe.arequipa.accesible.infrastructure.whatsapp.WasenderWhatsAppClient;
+import pe.arequipa.accesible.infrastructure.whatsapp.WhatsAppMensajeria;
 
 @Configuration
 @ConditionalOnProperty(name = "app.whatsapp.habilitado", havingValue = "true")
 public class WhatsAppConfig {
     @Bean
+    @ConditionalOnProperty(name = "app.whatsapp.proveedor", havingValue = "meta", matchIfMissing = true)
     MetaWhatsAppClient metaWhatsAppClient(ObjectMapper json,
             @Value("${app.whatsapp.phone-number-id}") String phoneId,
             @Value("${app.whatsapp.graph-version}") String version,
@@ -31,14 +34,27 @@ public class WhatsAppConfig {
                 || !token.matches("[!-~]{16,2048}")) {
             throw new IllegalArgumentException("Configura el ID, la versión de Graph y el token de WhatsApp.");
         }
-        var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+        return new MetaWhatsAppClient(httpClient(), json, version, phoneId, token);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "app.whatsapp.proveedor", havingValue = "wasender")
+    WasenderWhatsAppClient wasenderWhatsAppClient(ObjectMapper json,
+            @Value("${app.whatsapp.wasender.api-key}") String clave) {
+        if (!clave.matches("[!-~]{16,2048}")) {
+            throw new IllegalArgumentException("Configura la clave de sesión de WasenderAPI.");
+        }
+        return new WasenderWhatsAppClient(httpClient(), json, clave);
+    }
+
+    private HttpClient httpClient() {
+        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER).build();
-        return new MetaWhatsAppClient(http, json, version, phoneId, token);
     }
 
     @Bean
     WhatsAppUseCase whatsAppUseCase(UsuarioRepositoryPort usuarios, ReporteRepositoryPort catalogos,
-            WhatsAppCodigoPort codigos, ReportesUseCase reportes, MetaWhatsAppClient meta,
+            WhatsAppCodigoPort codigos, ReportesUseCase reportes, WhatsAppMensajeria mensajeria,
             PlatformTransactionManager transacciones,
             @Value("${app.reportes.habilitado:false}") boolean reportesActivos,
             @Value("${app.whatsapp.frontend-url}") String frontendUrl) {
@@ -53,7 +69,7 @@ public class WhatsAppConfig {
         // La reserva de evidencia debe confirmarse antes de acceder al Storage, como en la web.
         return new WhatsAppUseCase(usuarios, catalogos, codigos, reportes,
                 borrador -> fueraDeCola.execute(ignorado -> reportes.crearWhatsApp(borrador.reporte(),
-                        () -> meta.foto(borrador.foto()), borrador.ciudadano(), borrador.solicitud())),
+                        () -> mensajeria.foto(borrador.foto()), borrador.ciudadano(), borrador.solicitud())),
                 Clock.systemUTC(), frontend.resolve("/ciudadano/cuenta").toString());
     }
 }
